@@ -218,6 +218,11 @@ It signs in as Microsoft's "Graph Command Line Tools" app, so there's no app to 
 
 - **Reading posts needs `ChannelMessage.Read.All`.** That usually needs an admin's approval: request it on the "Approval required" screen at sign-in. Some organisations have already granted it for this app.
 - **`channels` also needs `Team.ReadBasic.All` and `Channel.ReadBasic.All`,** which users can usually approve themselves.
+- **A missing permission says which kind it is** (on the command line, in the watcher's log and its notification):
+  **not consented** (run `teams-channel-sync sign-in` and accept the prompt), **needs an admin's approval** (admin-only,
+  or users here can't consent to it: ask IT, naming the permission and the app with its id), or **the sign-in has
+  expired** ("sign-in needed"). A 401 or 403 from Graph with the permission held is logged as "sync refused" with
+  Graph's code and message. **`sign-in`** adds a line when it doesn't hold `channels`' permissions, with the fix.
 
 **Settings:**
 - `msal_cache` points at another tool's token cache, to share its sign-in.
