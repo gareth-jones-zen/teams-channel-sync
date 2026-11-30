@@ -112,6 +112,12 @@ public class CliTests
         var signIn = new ThrowingGraph(new SignInNeededException("No cached sign-in. At a console, run: teams-channel-sync sign-in"));
         Assert.Equal((2, "", "No cached sign-in. At a console, run: teams-channel-sync sign-in\r\n"), Cli(["--config", config.Path, "sync"], signIn));
         Assert.Equal(1, Cli(["--config", config.Path, "sync"], new ThrowingGraph(new HttpRequestException("boom"))).Code);
+        var admin = new ThrowingGraph(new SignInNeededException("ChannelMessage.Read.All isn't consented for this sign-in (AADSTS90094).",
+            PermissionProblems.FromMsal(null, null, "AADSTS90094: admin", [], new PermissionContext("x"))));
+        var (adminCode, _, err) = Cli(["--config", config.Path, "sync"], admin);
+        Assert.Equal(2, adminCode);
+        Assert.EndsWith("ChannelMessage.Read.All needs an admin's approval: ask IT to approve ChannelMessage.Read.All (delegated, Microsoft Graph) "
+                        + $"for Microsoft Graph Command Line Tools, app id {M365Graph.Graph.CliClientId}\r\n", err);
 
         File.WriteAllText(config.Path, "[[source]]\nname = \"x\"\nteam = \"t\"\n", new UTF8Encoding(false));
         Assert.Equal((2, "", $"[[source]] x in {config.Path} has no channel, title, folder.\r\n"), Cli(["--config", config.Path, "check"]));

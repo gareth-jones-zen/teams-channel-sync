@@ -110,8 +110,12 @@ public static class Cli
             switch (args.Command)
             {
                 case "sign-in":
-                    host.Graph(settings, true).Token(TeamsChannelSync.Config.Scopes);
+                    var signedIn = host.Graph(settings, true);
+                    signedIn.Token(TeamsChannelSync.Config.Scopes);
                     Print(host.Out, "Signed in.");
+                    // `channels`' permissions, when the sign-in doesn't hold them (2.5.1): the kind and the fix.
+                    if (signedIn.Missing(M365GraphClient.ChannelsScopes) is { } missing)
+                        Print(host.Out, $"  for `channels`: {missing.Message}");
                     return 0;
                 case "channels":
                     Notes.Channels(host.Graph(settings, true), text => Print(host.Out, text));
@@ -128,6 +132,10 @@ public static class Cli
         catch (Exception error) when (error is SignInNeededException or FileNotFoundException or PyValueError or TimeoutException)
         {
             Print(host.Err, error.Message);
+            // A permission not consented or needing an admin: the kind and the fix (2.5.1).
+            if (error is SignInNeededException && PermissionProblems.Classify(error, TeamsChannelSync.Config.Scopes,
+                    M365GraphClient.Context(TeamsChannelSync.Config.Scopes)) is { Kind: PermissionProblemKind.NotConsented or PermissionProblemKind.NeedsAdmin } why)
+                Print(host.Err, $"{why.Summary}: {why.Fix}");
             return 2;
         }
         catch (Exception error)

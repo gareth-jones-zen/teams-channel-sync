@@ -121,4 +121,29 @@ public class WatchTests
         done.Set();
         holder.Join();
     }
+
+    [Fact]
+    public void A_missing_permission_says_which_kind_and_the_fix()
+    {
+        using var temp = new Golden.TempFolder();
+        var config = RunTests.Setup(temp);
+        var notConsented = new SignInNeededException("ChannelMessage.Read.All isn't consented for this sign-in (AADSTS65001).",
+            PermissionProblems.FromMsal("invalid_grant", "ConsentRequired", "AADSTS65001: not consented", [], new PermissionContext("x")));
+        var graph = new ScriptedGraph(n => n switch
+        {
+            1 or 2 => throw notConsented,
+            3 => throw new GraphRequestException(System.Net.HttpStatusCode.Forbidden, "GET", "/teams/t/channels/c/messages",
+                "{\"error\":{\"code\":\"Forbidden\",\"message\":\"No access\"}}"),
+            _ => [],
+        });
+        var (host, log, notified) = Host(new Clock(), graph, ticks: 30 * 3 + 1);
+        Watch.Run(config.Path, host);
+        Assert.StartsWith("Teams channel notes: ChannelMessage.Read.All not consented (it may need an admin): run `teams-channel-sync sign-in` at a console",
+            Assert.Single(notified));
+        Assert.StartsWith("permission missing: ChannelMessage.Read.All not consented (it may need an admin) (AADSTS65001): run `teams-channel-sync sign-in`", log[1]);
+        Assert.Equal(log[1], log[2]);
+        Assert.Equal("sync refused, will try again: Graph refused /teams/t/channels/c/messages with 403 Forbidden: No access: "
+                     + "the sign-in holds ChannelMessage.Read.All, so it's usually a setting on the other side "
+                     + "(a mailbox's or calendar's sharing, a room's settings, a policy or a licence)", log[3]);
+    }
 }

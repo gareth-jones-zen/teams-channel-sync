@@ -108,10 +108,27 @@ public static class Watch
             }
             catch (SignInNeededException error)
             {
-                log($"sign-in needed: {error.Message}");
-                if (alerted != error.Message)
-                    host.Notify("Teams channel notes needs a sign-in", [error.Message]);
-                alerted = error.Message;
+                // A permission not consented or needing an admin says so, with the fix (2.5.1); the sign-in itself
+                // is "sign-in needed" as before.
+                var why = graph?.Explain(error, Config.Scopes);
+                if (why is { Kind: PermissionProblemKind.NotConsented or PermissionProblemKind.NeedsAdmin })
+                {
+                    log($"permission missing: {why.Message}");
+                    if (alerted != why.Message)
+                        host.Notify($"Teams channel notes: {why.Summary}", [why.Fix]);
+                    alerted = why.Message;
+                }
+                else
+                {
+                    log($"sign-in needed: {error.Message}");
+                    if (alerted != error.Message)
+                        host.Notify("Teams channel notes needs a sign-in", [error.Message]);
+                    alerted = error.Message;
+                }
+            }
+            catch (GraphRequestException error) when (graph?.Explain(error, Config.Scopes) is { } why)
+            {
+                log($"sync refused, will try again: {why.Message}");
             }
             catch (Exception error)
             {

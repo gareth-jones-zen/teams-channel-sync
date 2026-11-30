@@ -243,7 +243,7 @@ public static class Notes
     /// browser to approve Team.ReadBasic.All and Channel.ReadBasic.All (users can usually approve these).</summary>
     public static void Channels(IGraph graph, Action<string> log)
     {
-        string[] scopes = ["Team.ReadBasic.All", "Channel.ReadBasic.All"];
+        var scopes = M365GraphClient.ChannelsScopes;
         foreach (var team in graph.Pages("/me/joinedTeams?$select=id,displayName", scopes))
         {
             log($"{Str(team?["displayName"])}\n  team = \"{Str(team?["id"])}\"");
