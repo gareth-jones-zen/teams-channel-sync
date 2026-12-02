@@ -51,7 +51,7 @@ public sealed class Config
     /// <summary>Every top-level setting (tables included). A base file's settings are used only when they're one of
     /// these: see the README, "Sharing settings with other tools".</summary>
     public static readonly string[] KnownKeys =
-        ["login_hint", "tenant", "msal_cache", "state_file", "log_file", "after_run", "git", "watch_every_minutes", "schedule", "source"];
+        ["login_hint", "tenant", "msal_cache", "state_file", "log_file", "after_run", "git", "watch_every_minutes", "schedule", "source", Settling.SettingName];
     public const string EnvConfig = "TEAMS_CHANNEL_SYNC_CONFIG";
 
     public const string Template = """
@@ -83,6 +83,10 @@ public sealed class Config
     /// <summary>[git], or null: nothing committed. Commits what a sync wrote (with --hook, and in watch).</summary>
     public RepoCommit.GitSettings? Git { get; init; }
     public long WatchEveryMinutes { get; init; } = 15;
+
+    /// <summary>settle_minutes (top level, usually from the base): how long after a wake or logon a failing sync is
+    /// retried quietly before it's notified; 5 by default, 0 turns it off (2.6.0).</summary>
+    public int SettleMinutes { get; init; } = Settling.DefaultMinutes;
 
     /// <summary>The tool's own defaults for [schedule]: a watcher that syncs every 15 minutes, all day.</summary>
     public static readonly ScheduleSettings ScheduleDefaults = new() { EveryMinutes = 15 };
@@ -198,9 +202,20 @@ public sealed class Config
         else
             schedule = ScheduleDefaults;
 
+        int settleMinutes;
+        try
+        {
+            settleMinutes = Settling.MinutesFrom(raw, full);
+        }
+        catch (FormatException error)
+        {
+            throw new PyValueError(error.Message);
+        }
+
         var config = new Config
         {
             Path = full,
+            SettleMinutes = settleMinutes,
             Schedule = schedule,
             Deprecations = deprecations,
             Git = git,

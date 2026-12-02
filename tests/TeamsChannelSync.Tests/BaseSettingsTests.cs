@@ -47,6 +47,18 @@ public sealed class BaseSettingsTests : IDisposable
     private string Local(params string[] parts) => PyPath.Pure(Path.Combine([temp.Path, "local", .. parts]));
 
     [Fact]
+    public void Settle_minutes_comes_from_the_base_and_this_file_wins()
+    {
+        Assert.Equal(5, Load("base = \"base-config.toml\"\n").SettleMinutes);   // the default
+        var basePath = Path.Combine(temp.Path, "tools", "base-config.toml");
+        File.WriteAllText(basePath, "settle_minutes = 3\n" + File.ReadAllText(basePath), new UTF8Encoding(false));
+        Assert.Equal(3, Load("base = \"base-config.toml\"\n").SettleMinutes);
+        Assert.Equal(0, Load("base = \"base-config.toml\"\nsettle_minutes = 0\n").SettleMinutes);
+        var error = Assert.Throws<PyValueError>(() => Load("settle_minutes = 90\n"));
+        Assert.Contains("settle_minutes", error.Message);
+    }
+
+    [Fact]
     public void Shared_settings_and_path_variables_come_from_the_base()
     {
         var config = Load("base = \"base-config.toml\"\nlog_file = \"%LOGS%/teams-channel-sync.log\"\n");

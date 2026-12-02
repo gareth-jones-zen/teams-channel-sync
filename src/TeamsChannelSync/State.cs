@@ -76,11 +76,13 @@ public sealed class State
 
     public void Set(string file, string modified) => Data[Key(file)] = JsonValue.Create(modified);
 
-    public void Save()
-    {
-        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!);
-        PyStr.WriteText(path, Dump(Data));
-    }
+    /// <summary>Written beside the file and moved over it in one step (2.6.0), so a crash never leaves half a file,
+    /// and a replace refused while another program has it open (antivirus, OneDrive) is retried for a few seconds,
+    /// then names the file. The bytes are exactly what PyStr.WriteText wrote: UTF-8 without a BOM, "\r\n".</summary>
+    public void Save() =>
+        WinBackground.AtomicFile.Write(path, Utf8.GetBytes(PyStr.WindowsNewlines(Dump(Data))), "teams-channel-sync's record of the notes it wrote");
+
+    private static readonly UTF8Encoding Utf8 = new(false);
 
     /// <summary>json.dumps(data, indent=1, sort_keys=True), with "\n" newlines (WriteText makes them "\r\n").
     /// Keys sort by code point, as Python sorts them.</summary>

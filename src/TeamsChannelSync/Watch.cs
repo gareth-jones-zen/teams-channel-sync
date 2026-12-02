@@ -18,6 +18,10 @@ public sealed class WatchHost
         : throw new FileNotFoundException($"[WinError 2] The system cannot find the file specified: '{path}'");
     public Func<IReadOnlyList<string>, string, string, TimeSpan, Completed>? HookRunner { get; init; }
 
+    /// <summary>Where wakes and the logon come from for the settling retry; the machine's own when null (tests give a
+    /// fake one on their clock).</summary>
+    public Settling? Settling { get; init; }
+
     /// <summary>For tests: stop after this many ticks (null: never).</summary>
     public int? Ticks { get; init; }
 }
@@ -31,6 +35,9 @@ public sealed class WatchHost
 /// - The settings file is re-read when it changes, so a new source needs no restart.
 /// - It never opens a browser. A lapsed sign-in is logged and notified once, and it keeps trying, so it carries on
 ///   by itself once someone signs in again (`teams-channel-sync sign-in`).
+/// - Just after a wake or logon (settle_minutes, default 5), a sync that fails for a passing reason (the network, a
+///   file lock, a sign-in not ready) is retried in the loop, after 15 s then every 30 s, and logged as held rather
+///   than notified; only a failure after the window is handled as below, with "(also failing since ...)" (2.6.0).
 /// - It logs `alive` once an hour, so a silent log means a stuck watcher, not a quiet channel.</summary>
 public static class Watch
 {
@@ -39,7 +46,19 @@ public static class Watch
     public static int Run(string? configPath, WatchHost host, Func<string, string?>? env = null)
     {
         var config = Config.Load(configPath, env);
+        Settling.Window = TimeSpan.FromMinutes(config.SettleMinutes);
         var log = host.Logger(config);
+        SettleOptions SettleFor(Config current) => new()
+        {
+            Settling = host.Settling,
+            Window = TimeSpan.FromMinutes(current.SettleMinutes),
+            What = "sync",
+            Delay = (wait, _) =>
+            {
+                host.Sleep(wait.TotalSeconds);
+                return Task.CompletedTask;
+            },
+        };
         using var held = WinBackground.Locks.SingleInstance(TeamsChannelSync.Run.WatchLockName(config));
         if (held is null)
         {
@@ -64,6 +83,7 @@ public static class Watch
                     try
                     {
                         config = Config.Load(config.Path, env);
+                        Settling.Window = TimeSpan.FromMinutes(config.SettleMinutes);
                         log("settings changed; reloaded");
                         nextSync = 0;
                     }
@@ -93,7 +113,12 @@ public static class Watch
                         graph = host.Graph(config);   // one client per settings, so its token is reused between syncs
                         graphFor = config;
                     }
-                    var report = TeamsChannelSync.Run.Once(config, graph!, hook: true, log: log, runner: host.HookRunner, notify: host.Notify);
+                    // Just after a wake, a passing failure is retried here (held, not notified) until the window ends;
+                    // the run lock is taken inside, so it's free while it waits.
+                    var current = config;
+                    var client = graph!;
+                    var report = Settle.Run(() => TeamsChannelSync.Run.Once(current, client, hook: true, log: log, runner: host.HookRunner, notify: host.Notify),
+                        log, SettleFor(current));
                     if (report.Written.Count > 0 || report.Untracked.Count > 0)
                         log(report.Summary());
                     if (alerted is not null)
@@ -111,18 +136,19 @@ public static class Watch
                 // A permission not consented or needing an admin says so, with the fix (2.5.1); the sign-in itself
                 // is "sign-in needed" as before.
                 var why = graph?.Explain(error, Config.Scopes);
+                var note = Settle.Note(error);
                 if (why is { Kind: PermissionProblemKind.NotConsented or PermissionProblemKind.NeedsAdmin })
                 {
-                    log($"permission missing: {why.Message}");
+                    log($"permission missing: {why.Message}{note}");
                     if (alerted != why.Message)
-                        host.Notify($"Teams channel notes: {why.Summary}", [why.Fix]);
+                        host.Notify($"Teams channel notes: {why.Summary}", [why.Fix + note]);
                     alerted = why.Message;
                 }
                 else
                 {
-                    log($"sign-in needed: {error.Message}");
+                    log($"sign-in needed: {error.Message}{note}");
                     if (alerted != error.Message)
-                        host.Notify("Teams channel notes needs a sign-in", [error.Message]);
+                        host.Notify("Teams channel notes needs a sign-in", [error.Message + note]);
                     alerted = error.Message;
                 }
             }
@@ -132,7 +158,7 @@ public static class Watch
             }
             catch (Exception error)
             {
-                log($"sync failed, will try again: {PyStr.Head(error.Message, 300)}");
+                log($"sync failed, will try again: {PyStr.Head(FailureText.Line(error), 300)}{Settle.Note(error)}");
             }
             host.Sleep(30);
         }

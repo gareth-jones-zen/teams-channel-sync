@@ -25,8 +25,18 @@ public class WatchTests
         }
     }
 
+    /// <summary>A wake (or none) on the test's own clock, so the machine's real wakes never reach a test.</summary>
+    private sealed class FakeWakes(Func<DateTime?> wake) : IWakeSource
+    {
+        public DateTime? LastWakeUtc() => wake();
+
+        public DateTime? LogonUtc() => null;
+    }
+
+    private static DateTime Utc(Clock clock) => DateTime.UnixEpoch.AddSeconds(clock.Now);
+
     private static (WatchHost Host, List<string> Log, List<string> Notified) Host(Clock clock, IGraph graph, int ticks,
-        Func<string, DateTime>? modified = null)
+        Func<string, DateTime>? modified = null, double? wokeAt = null)
     {
         var log = new List<string>();
         var notified = new List<string>();
@@ -39,8 +49,60 @@ public class WatchTests
             Logger = _ => log.Add,
             ModifiedTime = modified ?? (_ => new DateTime(2026, 11, 12)),
             Ticks = ticks,
+            Settling = new Settling(new FakeWakes(() => wokeAt is { } at ? DateTime.UnixEpoch.AddSeconds(at) : null),
+                () => Utc(clock), TimeSpan.Zero),
         };
         return (host, log, notified);
+    }
+
+    [Fact]
+    public void Just_after_a_wake_a_network_failure_is_retried_in_the_loop_and_not_reported()
+    {
+        using var temp = new Golden.TempFolder();
+        var config = RunTests.Setup(temp);
+        var graph = new ScriptedGraph(n => n <= 2
+            ? throw new HttpRequestException(HttpRequestError.NameResolutionError, "No such host is known.")
+            : []);
+        var clock = new Clock();
+        var (host, log, notified) = Host(clock, graph, ticks: 1, wokeAt: clock.Now - 20);
+        Watch.Run(config.Path, host);
+        Assert.Equal(3, graph.Calls);   // failed, held 15 s, failed, held 30 s, worked: all in the first pass
+        Assert.Empty(notified);
+        Assert.Equal(2, log.Count(line => line.StartsWith("settle: held, not notified: sync failed ", StringComparison.Ordinal)));
+        Assert.Contains(log, line => line.StartsWith("settle: sync worked on try 3", StringComparison.Ordinal));
+        Assert.DoesNotContain(log, line => line.StartsWith("sync failed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_sign_in_still_failing_after_the_window_is_notified_once_with_since_when()
+    {
+        using var temp = new Golden.TempFolder();
+        var config = RunTests.Setup(temp);
+        var graph = new ScriptedGraph(_ => throw new SignInNeededException("No cached sign-in. At a console, run: teams-channel-sync sign-in"));
+        var clock = new Clock();
+        var (host, log, notified) = Host(clock, graph, ticks: 1, wokeAt: clock.Now - 10);
+        Watch.Run(config.Path, host);
+        var note = Assert.Single(notified);
+        Assert.StartsWith("Teams channel notes needs a sign-in: No cached sign-in", note);
+        Assert.Contains("(also failing since ", note);
+        Assert.Contains(", just after waking)", note);
+        Assert.True(clock.Now - 1_000_000 >= 290);   // it kept trying until the five minutes were up
+        Assert.True(graph.Calls > 5);
+    }
+
+    [Fact]
+    public void Settle_minutes_0_turns_the_retry_off()
+    {
+        using var temp = new Golden.TempFolder();
+        var config = RunTests.Setup(temp);
+        File.WriteAllText(config.Path, "settle_minutes = 0\n" + File.ReadAllText(config.Path));
+        var graph = new ScriptedGraph(_ => throw new SignInNeededException("No cached sign-in. At a console, run: teams-channel-sync sign-in"));
+        var clock = new Clock();
+        var (host, _, notified) = Host(clock, graph, ticks: 1, wokeAt: clock.Now - 10);
+        Watch.Run(config.Path, host);
+        Assert.Equal(1, graph.Calls);
+        Assert.Single(notified);
+        Assert.DoesNotContain("also failing", notified[0]);
     }
 
     [Fact]
@@ -82,7 +144,7 @@ public class WatchTests
         Assert.Equal(["sign-in needed: No cached sign-in. At a console, run: teams-channel-sync sign-in",
             "sign-in needed: No cached sign-in. At a console, run: teams-channel-sync sign-in",
             "sign-in needed: Sign-in failed: invalid_grant",
-            "sync failed, will try again: " + new string('x', 300),
+            "sync failed, will try again: " + ("HttpRequestException: " + new string('x', 400))[..300],
             "working again", "alive"], log[1..]);
     }
 

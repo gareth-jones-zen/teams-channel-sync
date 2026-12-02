@@ -92,6 +92,7 @@ evening are filed by the time anyone looks.
 - **One watcher per settings file.** A second one exits at once, with code 3. A sync run by hand waits for one already in progress.
 - **The settings are re-read when they change**, so a new source needs no restart.
 - **It never opens a browser.** A lapsed sign-in is logged and notified once, and it carries on once someone runs `sign-in`.
+- **Just after the laptop wakes or you log on, it's patient.** For the first `settle_minutes` (a top-level setting, usually in the base file; default 5, `0` turns it off), a sync that fails for a passing reason (no network yet, a file lock, a sign-in not ready) is retried after 15 seconds, then every 30, and logged as `settle: held, not notified`; only a failure still there after the window is notified, with "(also failing since 08:44, just after waking)".
 - **It logs `alive` hourly**, to `%LOCALAPPDATA%\teams-channel-sync\teams-channel-sync.log` by default (set `log_file`). A silent log means a stuck watcher, not a quiet channel.
 
 **`autostart on`** registers a Task Scheduler task, `teams-channel-sync watch`:

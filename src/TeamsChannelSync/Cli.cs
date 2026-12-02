@@ -140,7 +140,7 @@ public static class Cli
         }
         catch (Exception error)
         {
-            Print(host.Err, $"{error.GetType().Name}: {error.Message}");
+            Print(host.Err, FailureText.Line(error));   // an access denied that names no file says where it came from (2.6.0)
             return 1;
         }
     }
