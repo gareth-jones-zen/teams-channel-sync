@@ -74,6 +74,33 @@ public class WatchTests
     }
 
     [Fact]
+    public void Just_after_a_wake_graph_throttling_is_held_not_reported_and_not_taken_for_a_refusal()
+    {
+        // 2.7.2 (background-tools-lib e359e59): a 429 is Transient's Throttled, so Settle holds it like the network;
+        // it isn't a channel this person can't read, so no access item is raised.
+        using var temp = new Golden.TempFolder();
+        var queue = Path.Combine(temp.Path, "review.json");
+        var config = RunTests.Setup(temp, "[review]\nfile = \"review.json\"\nsource = \"teams-channel-sync\"\n");
+        var graph = new ScriptedGraph(n => n switch
+        {
+            <= 2 => throw new GraphRequestException(System.Net.HttpStatusCode.TooManyRequests, "GET", "/teams/t/channels/c/messages",
+                "{\"error\":{\"code\":\"TooManyRequests\",\"message\":\"Too many requests\"}}"),
+            _ => RunTests.Messages(("ExCo Notes - 2026-10-09", "2026-10-12T08:00:00Z", "<ul><li>a</li></ul>")),
+        });
+        var clock = new Clock();
+        var (host, log, notified) = Host(clock, graph, ticks: 1, wokeAt: clock.Now - 20);
+        Watch.Run(config.Path, host);
+        Assert.Equal(3, graph.Calls);   // throttled, held 15 s, throttled, held 30 s, worked: all in the first pass
+        Assert.Empty(notified);
+        Assert.Equal(2, log.Count(line => line.StartsWith("settle: held, not notified: sync failed ", StringComparison.Ordinal)
+                                          && line.Contains("(throttled: ", StringComparison.Ordinal)));
+        Assert.Contains(log, line => line.StartsWith("settle: sync worked on try 3", StringComparison.Ordinal));
+        Assert.DoesNotContain(log, line => line.Contains("access refused", StringComparison.Ordinal) || line.StartsWith("sync ", StringComparison.Ordinal));
+        Assert.True(File.Exists(Path.Combine(config.Sources[0].Folder, "2026-10-09.md")));
+        Assert.False(File.Exists(queue) && new ReviewQueue.QueueFile(queue).Items("access").Any());
+    }
+
+    [Fact]
     public void A_sign_in_still_failing_after_the_window_is_notified_once_with_since_when()
     {
         using var temp = new Golden.TempFolder();
