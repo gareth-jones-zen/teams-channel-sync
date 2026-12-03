@@ -12,7 +12,7 @@ permissions:
 
 # The shared libraries come from background-tools-lib, checked out beside this repo as the build expects (see build.yml).
 env:
-  BACKGROUND_TOOLS_LIB_REF: 808530cbc2793a79a349ff1da00d6e9e0ee9895a   # pinned: a release builds against one known library commit; bump deliberately
+  BACKGROUND_TOOLS_LIB_REF: 0b9b7c0c3de2079b3ff7372fa86f404fc267e18c   # pinned: a release builds against one known library commit; bump deliberately
 
 jobs:
   release:

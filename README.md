@@ -102,6 +102,9 @@ evening are filed by the time anyone looks.
 
 `autostart status` also says when the task no longer matches the settings ("run `teams-channel-sync autostart on`").
 
+When Task Scheduler refuses a change, or the task belongs to another copy, `autostart` prints the reason on one line
+(with "Run `autostart on` again in a minute." where retrying may help) and exits 1 (2.7.1).
+
 ### `[schedule]`
 
 The scheduling settings every tool on background-tools-lib shares (its README, "[schedule]: the shared scheduling

@@ -168,7 +168,7 @@ public static class Cli
                         ? $"Restarted '{Autostart.TaskName}': the watcher is running the installed version."
                         : "Autostart is off, so there's nothing to restart. `teams-channel-sync autostart on` turns it on.");
                 }
-                catch (InvalidOperationException error)
+                catch (InvalidOperationException error) when (error is not TaskChangeException)
                 {
                     Print(host.Err, error.Message);
                     return 1;
@@ -194,6 +194,11 @@ public static class Cli
                 }
             }
             return 0;
+        }
+        catch (TaskChangeException error)
+        {
+            // Task Scheduler refused the change (or another copy owns the task): one line, exit 1 (2.7.1).
+            return TaskChangeException.Report(error, host.Err, $"autostart {args.Action ?? "status"}");
         }
         catch (Exception error) when (error is InvalidOperationException or FileNotFoundException or PyValueError or Win32Exception)
         {

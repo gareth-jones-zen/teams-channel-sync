@@ -14,14 +14,21 @@ public class CliTests
         public List<string> Calls { get; } = [];
         public IReadOnlyDictionary<string, string>? State { get; set; }
 
+        /// <summary>When set, Enable and Disable throw it, as Task Scheduler's refusals do.</summary>
+        public TaskChangeException? Refuse { get; set; }
+
         public string Enable(string exe, IReadOnlyList<string> args, string? workingDir)
         {
+            if (Refuse is not null)
+                throw Refuse;
             Calls.Add($"enable {exe} {string.Join(' ', args)} in {workingDir}");
             return $"{exe} {Shell.ListToCommandLine(args)}";
         }
 
         public bool Disable()
         {
+            if (Refuse is not null)
+                throw Refuse;
             Calls.Add("disable");
             return State is not null;
         }
@@ -201,6 +208,25 @@ public class CliTests
         Assert.Equal("Autostart is on ('teams-channel-sync watch').\r\n  state        Running\r\n  last run     today\r\n  last result  0\r\n  command      x.exe\r\n",
             Cli(["autostart", "status"], task: task).Out);
         Assert.Equal("Autostart is off.\r\n", Cli(["autostart", "off"], task: task).Out);
+    }
+
+    [Fact]
+    public void A_refused_task_change_is_one_line_and_exit_1()
+    {
+        using var temp = new Golden.TempFolder();
+        var config = RunTests.Setup(temp);
+        var task = new FakeTask { Refuse = new TaskChangeException("Task Scheduler refused the change: access is denied", retry: true) };
+        var (code, output, error) = Cli(["--config", config.Path, "autostart", "on"], task: task);
+        Assert.Equal(1, code);
+        Assert.Equal("", output);
+        Assert.Equal("Task Scheduler refused the change: access is denied. Run `autostart on` again in a minute.\r\n", error);
+
+        task.Refuse = new TaskOwnedElsewhereException(Autostart.TaskName, @"\right-hand\alex\", @"C:\other\teams-channel-sync-background.exe",
+            @"'teams-channel-sync watch' runs another copy's exe (C:\other\teams-channel-sync-background.exe): turn it off there");
+        (code, output, error) = Cli(["autostart", "off"], task: task);
+        Assert.Equal(1, code);
+        Assert.Equal("", output);
+        Assert.Equal(task.Refuse.Message + "\r\n", error);
     }
 
     /// <summary>autostart status says when the registered task no longer matches [schedule] (or can't tell).</summary>
