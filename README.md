@@ -222,10 +222,21 @@ It signs in as Microsoft's "Graph Command Line Tools" app, so there's no app to 
 - **A missing permission says which kind it is** (on the command line, in the watcher's log and its notification):
   **not consented** (run `teams-channel-sync sign-in` and accept the prompt), **needs an admin's approval** (admin-only,
   or users here can't consent to it: ask IT, naming the permission and the app with its id), or **the sign-in has
-  expired** ("sign-in needed"). A 401 or 403 from Graph with the permission held is logged as "sync refused" with
-  Graph's code and message. **`sign-in`** adds a line when it doesn't hold `channels`' permissions, with the fix.
+  expired** ("sign-in needed"). **`sign-in`** adds a line when it doesn't hold `channels`' permissions, with the fix.
+- **A channel you can't read is skipped, not failed (2.7.0).** A 403 from Graph with the permission held (you're not
+  in the team, say), or a 404 (the channel gone or not shared with you), skips that source and the others carry on.
+  The log says `<name>: access refused, skipped: ...` (again at most hourly), and with `[review]` set, one
+  `access/refused` item is raised for the source (queue source `access`, shared with the other tools that read someone
+  else's content, so one review guide covers them all; fields `tool`, `name`, `reason`, `since`, `fix`). It's raised
+  once, not again while the channel stays unreadable even if you've cleared it, and cleared when the channel reads
+  again or the source is taken out of the settings. It's never notified and never counts as a failed sync. What's
+  refused is remembered in `teams-channel-sync-access-refused.json` beside `state_file` (background-tools-lib's
+  `AccessRefusals`). `sync --dry-run` and `check` only say so.
 
 **Settings:**
+- `[review]` (2.7.0, optional; usually `source = "teams-channel-sync"` here, with the file from the base): where a
+  channel you can't read is raised. `file` is the queue, `source` this tool's name in it, `lock` optional, as
+  background-tools-lib's `ReviewSettings`. Without it, such a channel is only logged.
 - `msal_cache` points at another tool's token cache, to share its sign-in.
 - `tenant` pins sign-in to one organisation.
 - `state_file` sets where it records what it has written (default `%LOCALAPPDATA%\teams-channel-sync\`).

@@ -204,8 +204,86 @@ public class WatchTests
             Assert.Single(notified));
         Assert.StartsWith("permission missing: ChannelMessage.Read.All not consented (it may need an admin) (AADSTS65001): run `teams-channel-sync sign-in`", log[1]);
         Assert.Equal(log[1], log[2]);
-        Assert.Equal("sync refused, will try again: Graph refused /teams/t/channels/c/messages with 403 Forbidden: No access: "
-                     + "the sign-in holds ChannelMessage.Read.All, so it's usually a setting on the other side "
-                     + "(a mailbox's or calendar's sharing, a room's settings, a policy or a licence)", log[3]);
+        // 2.7.0: a 403 with the permission held is a channel this person can't read: a skip, not a failure.
+        Assert.Equal("exco: access refused, skipped: Graph refused /teams/t/channels/c/messages with 403 Forbidden: No access", log[3]);
+    }
+
+    [Fact]
+    public void A_channel_you_cant_read_is_skipped_with_one_access_item_never_notified_and_cleared_when_it_reads()
+    {
+        using var temp = new Golden.TempFolder();
+        var queue = Path.Combine(temp.Path, "review.json");
+        var config = RunTests.Setup(temp, $"[review]\nfile = \"review.json\"\nsource = \"teams-channel-sync\"\n");
+        var graph = new ScriptedGraph(n => n switch
+        {
+            <= 3 => throw new GraphRequestException(System.Net.HttpStatusCode.Forbidden, "GET", "/teams/t/channels/c/messages",
+                "{\"error\":{\"code\":\"Forbidden\",\"message\":\"User is not a member of the team\"}}"),
+            _ => RunTests.Messages(("ExCo Notes - 2026-10-09", "2026-10-12T08:00:00Z", "<ul><li>a</li></ul>")),
+        });
+        var (host, log, notified) = Host(new Clock(), graph, ticks: 30 * 4 + 1);
+        Watch.Run(config.Path, host);
+        Assert.Empty(notified);
+        Assert.Single(log, line => line.StartsWith("exco: access refused, skipped", StringComparison.Ordinal));
+        Assert.Contains(log, line => line.StartsWith("exco: readable again", StringComparison.Ordinal));
+        Assert.True(File.Exists(Path.Combine(config.Sources[0].Folder, "2026-10-09.md")));
+        Assert.Empty(new ReviewQueue.QueueFile(queue).Items("access"));
+    }
+
+    [Fact]
+    public void While_refused_the_access_item_stays_one_and_other_channels_carry_on()
+    {
+        using var temp = new Golden.TempFolder();
+        var queue = Path.Combine(temp.Path, "review.json");
+        var config = RunTests.Setup(temp, "[review]\nfile = \"review.json\"\nsource = \"teams-channel-sync\"\n"
+            + "\n[[source]]\nname = \"other\"\nteam = \"team-2\"\nchannel = \"d\"\ntitle = '" + RunTests.Title + "'\nfolder = \"other\"\nformat = \"bullets\"\n");
+        var graph = new FakeGraph(team => team == "team-1"
+            ? throw new GraphRequestException(System.Net.HttpStatusCode.NotFound, "GET", "/teams/team-1/channels/c/messages", "{\"error\":{\"code\":\"NotFound\"}}")
+            : RunTests.Messages(("ExCo Notes - 2026-10-09", "2026-10-12T08:00:00Z", "<ul><li>a</li></ul>")));
+        var log = new List<string>();
+        var report = Notes.Sync(config, graph, log: log.Add);
+        Assert.Equal(["exco"], report.Refused);
+        Assert.Single(report.Written);
+        Notes.Sync(config, graph, log: log.Add);
+        var item = Assert.Single(new ReviewQueue.QueueFile(queue).Items("access"));
+        Assert.Equal("teams-channel-sync: can't read the exco channel", (string?)item["title"]);
+        Assert.Equal("not found, or not shared with you (404 NotFound)", (string?)item["reason"]);
+        Assert.Equal(0, Notes.Check(config, graph, log.Add));
+        Assert.Contains("exco: can't be read, skipped: not found, or not shared with you (404 NotFound)", log);
+    }
+
+    [Fact]
+    public void A_dry_run_only_logs_a_refused_channel()
+    {
+        using var temp = new Golden.TempFolder();
+        var config = RunTests.Setup(temp, "[review]\nfile = \"review.json\"\nsource = \"teams-channel-sync\"\n");
+        var graph = new FakeGraph(_ => throw new GraphRequestException(System.Net.HttpStatusCode.Forbidden, "GET", "/x", "{}"));
+        var log = new List<string>();
+        Notes.Sync(config, graph, dryRun: true, log: log.Add);
+        Assert.StartsWith("exco: access refused, skipped (dry run): Graph refused", Assert.Single(log));
+        Assert.False(File.Exists(Path.Combine(temp.Path, "review.json")));
+        Assert.False(File.Exists(Path.Combine(temp.Path, "teams-channel-sync-access-refused.json")));
+    }
+
+    [Fact]
+    public void A_missing_permission_on_the_channel_is_still_a_failure()
+    {
+        using var temp = new Golden.TempFolder();
+        var config = RunTests.Setup(temp);
+        var graph = new ExplainingGraph(new GraphRequestException(System.Net.HttpStatusCode.Forbidden, "GET", "/x", "{}"),
+            PermissionProblems.NotConsented(["ChannelMessage.Read.All"], null, new PermissionContext("teams-channel-sync"), mayNeedAdmin: true));
+        Assert.Throws<GraphRequestException>(() => Notes.Sync(config, graph));
+    }
+
+    private sealed class ExplainingGraph(Exception error, PermissionProblem why) : IGraph
+    {
+        public JsonObject Get(string url, IReadOnlyList<string> scopes) => throw error;
+
+        public IEnumerable<JsonNode?> Pages(string url, IReadOnlyList<string> scopes) => [];
+
+        public void Token(IReadOnlyList<string> scopes)
+        {
+        }
+
+        public PermissionProblem? Explain(Exception e, IReadOnlyList<string> scopes) => why;
     }
 }

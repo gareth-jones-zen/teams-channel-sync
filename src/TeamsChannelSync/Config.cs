@@ -25,8 +25,11 @@ public sealed record Source(string Name, string Team, string Channel, Regex Titl
 ///     repo = "."
 ///     push = true
 ///     trailers = ["Co-Authored-By: Name &lt;name@example.com&gt;"]
+///     [review]                                # optional: where a channel you can't read is raised (2.7.0)
+///     file = "%LOCALAPPDATA%/my-tools/review.json"
+///     source = "teams-channel-sync"
 ///
-///     [schedule]                              # optional: the shared scheduling settings (background-tools-lib)
+///     [schedule]                             # optional: the shared scheduling settings (background-tools-lib)
 ///     every_minutes = 15                      # how often watch syncs (default 15)
 ///     hours = "07:00-19:00"                   # optional: sync only in this window (default all day)
 ///     days = "Mon-Fri"                        # optional: and on these days (default every day)
@@ -51,7 +54,7 @@ public sealed class Config
     /// <summary>Every top-level setting (tables included). A base file's settings are used only when they're one of
     /// these: see the README, "Sharing settings with other tools".</summary>
     public static readonly string[] KnownKeys =
-        ["login_hint", "tenant", "msal_cache", "state_file", "log_file", "after_run", "git", "watch_every_minutes", "schedule", "source", Settling.SettingName];
+        ["login_hint", "tenant", "msal_cache", "state_file", "log_file", "after_run", "git", "review", "watch_every_minutes", "schedule", "source", Settling.SettingName];
     public const string EnvConfig = "TEAMS_CHANNEL_SYNC_CONFIG";
 
     public const string Template = """
@@ -82,6 +85,11 @@ public sealed class Config
 
     /// <summary>[git], or null: nothing committed. Commits what a sync wrote (with --hook, and in watch).</summary>
     public RepoCommit.GitSettings? Git { get; init; }
+
+    /// <summary>[review], or null (2.7.0): where a channel you can't read is raised, as one access/refused item.
+    /// Without it such a channel is only logged.</summary>
+    public ReviewQueue.ReviewSettings? Review { get; init; }
+
     public long WatchEveryMinutes { get; init; } = 15;
 
     /// <summary>settle_minutes (top level, usually from the base): how long after a wake or logon a failing sync is
@@ -175,6 +183,19 @@ public sealed class Config
                 throw new PyValueError($"repo under [git] in {full} isn't a folder: {git.Repo}");
         }
 
+        ReviewQueue.ReviewSettings? review = null;
+        if (raw.TryGetValue("review", out var reviewSection))
+        {
+            try
+            {
+                review = ReviewQueue.ReviewSettings.Read(reviewSection, full, value => PathSetting(value, folder, env));
+            }
+            catch (FormatException error)
+            {
+                throw new PyValueError(error.Message);
+            }
+        }
+
         // [schedule], the shared scheduling settings; watch_every_minutes is its old name, still read (not both).
         var deprecations = new List<string>();
         var oldEvery = raw.TryGetValue("watch_every_minutes", out var every) ? (long?)Int(every, "watch_every_minutes") : null;
@@ -219,6 +240,7 @@ public sealed class Config
             Schedule = schedule,
             Deprecations = deprecations,
             Git = git,
+            Review = review,
             LoginHint = Text("login_hint"),
             Tenant = Text("tenant") ?? "organizations",
             MsalCache = OptionalPath("msal_cache"),

@@ -16,6 +16,10 @@ public sealed class Report
     public List<string> Untracked { get; } = [];
     public int Unchanged { get; set; }
 
+    /// <summary>Sources whose channel couldn't be read (2.7.0): skipped. Not in the summary or the JSON, which keep
+    /// their shape.</summary>
+    public List<string> Refused { get; } = [];
+
     /// <summary>The summary line: "1 written, 0 adopted, 0 untracked, 9 unchanged".</summary>
     public string Summary() =>
         $"{Written.Count} written, {Adopted.Count} adopted, {Untracked.Count} untracked, {Unchanged} unchanged";
@@ -123,6 +127,27 @@ public static class Notes
 
     private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
 
+    /// <summary>Why a channel can't be read by this person (Graph's 403 with the permission held, or a 404), or null
+    /// for any other failure, which is thrown as before: a missing permission, a lapsed sign-in, the network.</summary>
+    internal static string? Refusal(IGraph graph, Exception error) =>
+        error is M365Graph.GraphRequestException ? M365Graph.AccessRefusal.Reason(error, graph.Explain(error, Config.Scopes)) : null;
+
+    /// <summary>background-tools-lib's AccessRefusals: what's refused is remembered beside the state file, and raised
+    /// in [review] (only logged without one).</summary>
+    internal static ReviewQueue.AccessRefusals Refusals(Config config, Action<string> log)
+    {
+        ReviewQueue.QueueFile? queue = null;
+        try
+        {
+            queue = config.Review?.Open();
+        }
+        catch (ArgumentException error)
+        {
+            log($"[review] can't be opened, so access items aren't raised: {error.Message}");
+        }
+        return new ReviewQueue.AccessRefusals("teams-channel-sync", ReviewQueue.AccessRefusals.Beside(config.StateFile, "teams-channel-sync"), queue, log);
+    }
+
     /// <summary>Write new and edited notes. adopt takes on untracked files as they stand, writing nothing.</summary>
     public static Report Sync(Config config, IGraph graph, bool dryRun = false, bool adopt = false, string? only = null,
         Action<string>? log = null)
@@ -131,11 +156,31 @@ public static class Notes
         var state = new State(config.StateFile);
         var report = new Report();
         var dry = dryRun ? " (dry run)" : "";
+        // A channel you can't read (2.7.0): skipped, with one access/refused review item, raised once and cleared when
+        // it reads again; never a failure or a notification. A dry run only logs it.
+        var refusals = dryRun ? null : Refusals(config, log);
+        if (string.IsNullOrEmpty(only))
+            refusals?.Retain(config.Sources.Select(s => s.Name));
         foreach (var source in config.Sources)
         {
             if (!string.IsNullOrEmpty(only) && source.Name != only)
                 continue;
-            foreach (var post in Posts(graph, source, log))
+            List<Post> posts;
+            try
+            {
+                posts = Posts(graph, source, log);
+            }
+            catch (Exception error) when (Refusal(graph, error) is { } why)
+            {
+                report.Refused.Add(source.Name);
+                if (refusals is null)
+                    log($"{source.Name}: access refused, skipped{dry}: {why}");
+                else
+                    refusals.Refused(source.Name, why, what: $"the {source.Name} channel");
+                continue;
+            }
+            refusals?.Readable(source.Name);
+            foreach (var post in posts)
             {
                 var path = post.Path;
                 var recorded = state.Get(path);
@@ -199,7 +244,17 @@ public static class Notes
         var differ = 0;
         foreach (var source in config.Sources)
         {
-            foreach (var post in Posts(graph, source, log))
+            List<Post> posts;
+            try
+            {
+                posts = Posts(graph, source, log);
+            }
+            catch (Exception error) when (Refusal(graph, error) is { } why)
+            {
+                log($"{source.Name}: can't be read, skipped: {why}");
+                continue;
+            }
+            foreach (var post in posts)
             {
                 var file = Path.GetFileName(post.Path);
                 if (!Exists(post.Path))
