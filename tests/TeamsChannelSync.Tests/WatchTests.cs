@@ -137,17 +137,22 @@ public class WatchTests
     {
         using var temp = new Golden.TempFolder();
         var config = RunTests.Setup(temp);
-        var graph = new ScriptedGraph(n => n == 1
-            ? RunTests.Messages(("ExCo Notes - 2026-10-09", "2026-10-12T08:00:00Z", "<ul><li>a</li></ul>"))
-            : RunTests.Messages(("ExCo Notes - 2026-10-09", "2026-10-12T08:00:00Z", "<ul><li>a</li></ul>"),
-                                ("ExCo Notes - 2026-10-16", "2026-10-19T08:00:00Z", "<ul><li>b</li></ul>")));
         var clock = new Clock();
+        var graph = new ScriptedGraph(n =>
+        {
+            clock.Now += n == 5 ? 1.3 : 0.6;   // Graph's answer takes a moment: the sync's time is logged (2.7.4)
+            return n == 1
+                ? RunTests.Messages(("ExCo Notes - 2026-10-09", "2026-10-12T08:00:00Z", "<ul><li>a</li></ul>"))
+                : RunTests.Messages(("ExCo Notes - 2026-10-09", "2026-10-12T08:00:00Z", "<ul><li>a</li></ul>"),
+                    ("ExCo Notes - 2026-10-16", "2026-10-19T08:00:00Z", "<ul><li>b</li></ul>"));
+        });
         var (host, log, notified) = Host(clock, graph, ticks: 125);   // 62.5 minutes
         Assert.Equal(0, Watch.Run(config.Path, host));
         Assert.Equal(5, graph.Calls);   // at 0, 15, 30, 45 and 60 minutes
         Assert.Equal($"watching 1 source(s) every 15 min (settings {config.Path})", log[0]);
-        Assert.Equal(["exco: 2026-10-09.md new", "1 written, 0 adopted, 0 untracked, 0 unchanged",
-            "exco: 2026-10-16.md new", "1 written, 0 adopted, 0 untracked, 1 unchanged", "alive"], log[1..]);
+        Assert.Equal(["exco: 2026-10-09.md new", "1 written, 0 adopted, 0 untracked, 0 unchanged (took 0.6 s)",
+            "exco: 2026-10-16.md new", "1 written, 0 adopted, 0 untracked, 1 unchanged (took 0.6 s)",
+            "alive (last sync took 1.3 s)"], log[1..]);   // the quiet syncs log nothing; alive says how long the last took
         Assert.Empty(notified);
     }
 
@@ -172,7 +177,7 @@ public class WatchTests
             "sign-in needed: No cached sign-in. At a console, run: teams-channel-sync sign-in",
             "sign-in needed: Sign-in failed: invalid_grant",
             "sync failed, will try again: " + ("HttpRequestException: " + new string('x', 400))[..300],
-            "working again", "alive"], log[1..]);
+            "working again", "alive (last sync took 0.0 s)"], log[1..]);
     }
 
     [Fact]

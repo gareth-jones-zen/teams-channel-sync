@@ -10,7 +10,10 @@ public sealed class WatchHost
     /// <summary>Seconds since some fixed point (Python's time.time()).</summary>
     public Func<double> Now { get; init; } = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
     public Action<double> Sleep { get; init; } = seconds => Thread.Sleep(TimeSpan.FromSeconds(seconds));
-    public Func<Config, IGraph> Graph { get; init; } = config => M365GraphClient.For(config, interactive: false);
+    /// <summary>The Graph client, logging its retries and slow calls to the settings' log (2.7.4; until then to stderr,
+    /// which a windowless watcher has nowhere to show).</summary>
+    public Func<Config, IGraph> Graph { get; init; } = config =>
+        M365GraphClient.For(config, interactive: false, WinBackground.Logger.Create(config.LogFile));
     public Action<string, IReadOnlyList<string>> Notify { get; init; } = Toast.Notify;
     public Func<Config, Action<string>> Logger { get; init; } = config => WinBackground.Logger.Create(config.LogFile);
     public Func<string, DateTime> ModifiedTime { get; init; } = path => File.GetLastWriteTimeUtc(path) is var t && File.Exists(path)
@@ -38,7 +41,8 @@ public sealed class WatchHost
 /// - Just after a wake or logon (settle_minutes, default 5), a sync that fails for a passing reason (the network, a
 ///   file lock, a sign-in not ready) is retried in the loop, after 15 s then every 30 s, and logged as held rather
 ///   than notified; only a failure after the window is handled as below, with "(also failing since ...)" (2.6.0).
-/// - It logs `alive` once an hour, so a silent log means a stuck watcher, not a quiet channel.</summary>
+/// - It logs `alive` once an hour, so a silent log means a stuck watcher, not a quiet channel; from 2.7.4 with how long
+///   the last sync took ("alive (last sync took 0.6 s)"), and a sync that wrote something says so on its summary line.</summary>
 public static class Watch
 {
     public const int AlreadyRunning = 3;
@@ -71,6 +75,7 @@ public static class Watch
         var stamp = host.ModifiedTime(config.Path);
         double nextSync = 0, beat = host.Now();
         string? alerted = null, idle = null;
+        double? lastTook = null;   // seconds the last sync took, for the summary and alive lines
         IGraph? graph = null;
         Config? graphFor = null;
         for (var tick = 0; host.Ticks is not { } limit || tick < limit; tick++)
@@ -117,10 +122,12 @@ public static class Watch
                     // the run lock is taken inside, so it's free while it waits.
                     var current = config;
                     var client = graph!;
+                    var began = host.Now();
                     var report = Settle.Run(() => TeamsChannelSync.Run.Once(current, client, hook: true, log: log, runner: host.HookRunner, notify: host.Notify),
                         log, SettleFor(current));
+                    lastTook = host.Now() - began;
                     if (report.Written.Count > 0 || report.Untracked.Count > 0)
-                        log(report.Summary());
+                        log($"{report.Summary()} (took {Took(lastTook.Value)})");
                     if (alerted is not null)
                         log("working again");
                     alerted = null;
@@ -128,7 +135,7 @@ public static class Watch
                 if (host.Now() - beat >= 3600)
                 {
                     beat = host.Now();
-                    log("alive");
+                    log(lastTook is { } took ? $"alive (last sync took {Took(took)})" : "alive");
                 }
             }
             catch (SignInNeededException error)
@@ -164,4 +171,7 @@ public static class Watch
         }
         return 0;
     }
+
+    /// <summary>"0.6 s": how long a sync took (2.7.4).</summary>
+    internal static string Took(double seconds) => $"{seconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} s";
 }

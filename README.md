@@ -94,6 +94,10 @@ evening are filed by the time anyone looks.
 - **It never opens a browser.** A lapsed sign-in is logged and notified once, and it carries on once someone runs `sign-in`.
 - **Just after the laptop wakes or you log on, it's patient.** For the first `settle_minutes` (a top-level setting, usually in the base file; default 5, `0` turns it off), a sync that fails for a passing reason (no network yet, a file lock, a sign-in not ready) is retried after 15 seconds, then every 30, and logged as `settle: held, not notified`; only a failure still there after the window is notified, with "(also failing since 08:44, just after waking)". Graph throttling (a 429, or a 503 with a Retry-After: every tool runs at once on a wake) is held the same way (2.7.2), and is never taken for a channel you can't read. From 2.7.3 the tools share a cap of three Outlook requests in flight at once (background-tools-lib's); teams-channel-sync calls only Teams, which isn't Outlook's, so it's never held by it.
 - **It logs `alive` hourly**, to `%LOCALAPPDATA%\teams-channel-sync\teams-channel-sync.log` by default (set `log_file`). A silent log means a stuck watcher, not a quiet channel.
+  From 2.7.4 it says how long the last sync took (`alive (last sync took 0.6 s)`), and a sync that wrote something
+  says it on its summary line (`1 written, 0 adopted, 0 untracked, 9 unchanged (took 0.8 s)`); a quiet sync still
+  logs nothing. The watcher's Graph client logs to the same file (its retries and slow calls), where until 2.7.4
+  they went to stderr, which a windowless watcher has nowhere to show.
 
 **`autostart on`** registers a Task Scheduler task, `teams-channel-sync watch`:
 - it runs as you, only while you're logged on, with no admin rights;
