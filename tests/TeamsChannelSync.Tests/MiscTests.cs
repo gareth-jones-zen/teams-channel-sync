@@ -157,7 +157,7 @@ public class MiscTests
         using var temp = new Golden.TempFolder();
         Directory.CreateDirectory(Path.Combine(temp.Path, "Mixed Case"));
         string[] paths = [temp.Path, Path.Combine(temp.Path, "mixed case", "missing", "..", "x.md"), Path.Combine(temp.Path, "MIXED CASE"),
-            Path.GetTempPath(), Path.Combine(temp.Path, "nope", "deeper", "file.toml")];
+            TestTemp.ProcessTemp, Path.Combine(temp.Path, "nope", "deeper", "file.toml")];
         var python = PythonSays("import sys,pathlib; print('\\n'.join(str(pathlib.Path(p).resolve()) for p in sys.argv[1:]))", paths);
         Assert.SkipWhen(python is null, "python isn't here");
         Assert.Equal(python!, paths.Select(PyPath.Resolve).ToList());

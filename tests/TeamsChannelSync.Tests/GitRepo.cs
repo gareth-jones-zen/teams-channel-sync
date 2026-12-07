@@ -82,17 +82,4 @@ public sealed class GitRepo
         return output.Result.Replace("\r\n", "\n");
     }
 
-    /// <summary>Delete a folder holding a repository (git's objects are read-only).</summary>
-    public static void Delete(string folder)
-    {
-        try
-        {
-            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
-                System.IO.File.SetAttributes(file, FileAttributes.Normal);
-            Directory.Delete(folder, true);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
 }

@@ -12,11 +12,11 @@ namespace TeamsChannelSync.Tests;
 /// (tools/doc_filer_hook.py)."), and a notification points at this tool's log rather than doc-filer's.</summary>
 public sealed class GitTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("tcs-git-").FullName;
+    private readonly string root = TestTemp.NewFolder("git");
     private readonly List<string> log = [];
     private readonly List<(string Title, IReadOnlyList<string> Lines)> notes = [];
 
-    public void Dispose() => GitRepo.Delete(root);
+    public void Dispose() => TestTemp.Delete(root);
 
     private static JsonArray Golden() =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Golden", "hooks.json")))!.AsArray();

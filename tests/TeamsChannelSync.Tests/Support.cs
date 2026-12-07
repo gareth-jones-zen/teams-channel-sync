@@ -28,20 +28,11 @@ public static class Golden
 
     public static string Committed(string name) => Path.Combine(AppContext.BaseDirectory, "Golden", name);
 
-    /// <summary>A temporary folder, deleted when disposed.</summary>
+    /// <summary>A temporary folder in the test run's (TestTemp), deleted when disposed.</summary>
     public sealed class TempFolder : IDisposable
     {
-        public TempFolder()
-        {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "tcn-tests-" + Guid.NewGuid().ToString("N")[..10]);
-            Directory.CreateDirectory(Path);
-        }
+        public string Path { get; } = TestTemp.NewFolder("tcn");
 
-        public string Path { get; }
-
-        public void Dispose()
-        {
-            try { Directory.Delete(Path, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        }
+        public void Dispose() => TestTemp.Delete(Path);
     }
 }

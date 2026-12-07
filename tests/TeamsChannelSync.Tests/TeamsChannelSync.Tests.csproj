@@ -15,6 +15,9 @@
     <ProjectReference Include="..\..\src\TeamsChannelSync\TeamsChannelSync.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="$(BackgroundToolsLib)tests\Shared\TestTemp.cs" Link="TestTemp.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>RepoRoot</_Parameter1>
       <_Parameter2>$(MSBuildThisFileDirectory)..\..\</_Parameter2>
