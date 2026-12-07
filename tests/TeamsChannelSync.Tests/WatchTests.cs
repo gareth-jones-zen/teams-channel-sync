@@ -36,7 +36,7 @@ public class WatchTests
     private static DateTime Utc(Clock clock) => DateTime.UnixEpoch.AddSeconds(clock.Now);
 
     private static (WatchHost Host, List<string> Log, List<string> Notified) Host(Clock clock, IGraph graph, int ticks,
-        Func<string, DateTime>? modified = null, double? wokeAt = null)
+        Func<string, DateTime>? modified = null, double? wokeAt = null, Func<Func<(TimeSpan Awake, TimeSpan Asleep)>>? timer = null)
     {
         var log = new List<string>();
         var notified = new List<string>();
@@ -44,6 +44,11 @@ public class WatchTests
         {
             Now = () => clock.Now,
             Sleep = seconds => clock.Now += seconds,
+            SyncTimer = timer ?? (() =>
+            {
+                var began = clock.Now;   // the tests' clock: it never sleeps
+                return () => (TimeSpan.FromSeconds(clock.Now - began), TimeSpan.Zero);
+            }),
             Graph = _ => graph,
             Notify = (title, lines) => notified.Add(title + ": " + string.Join(" ", lines)),
             Logger = _ => log.Add,
@@ -154,6 +159,30 @@ public class WatchTests
             "exco: 2026-10-16.md new", "1 written, 0 adopted, 0 untracked, 1 unchanged (took 0.6 s)",
             "alive (last sync took 1.3 s)"], log[1..]);   // the quiet syncs log nothing; alive says how long the last took
         Assert.Empty(notified);
+    }
+
+    [Fact]
+    public void A_sync_the_machine_slept_through_is_timed_awake_and_says_how_long_it_slept()
+    {
+        // 2.7.5: on 6 Dec 2026 a sync frozen by a weekend's sleep logged "alive (last sync took 127767.0 s)".
+        using var temp = new Golden.TempFolder();
+        var config = RunTests.Setup(temp);
+        var clock = new Clock();
+        var graph = new ScriptedGraph(_ =>
+        {
+            clock.Now += 127_908;   // the wall clock runs on through the sleep
+            return RunTests.Messages(("ExCo Notes - 2026-10-09", "2026-10-12T08:00:00Z", "<ul><li>a</li></ul>"));
+        });
+        var started = 0;
+        var (host, log, _) = Host(clock, graph, ticks: 1, timer: () =>
+        {
+            started++;
+            return () => (TimeSpan.FromSeconds(12.4), new TimeSpan(35, 31, 36));
+        });
+        Assert.Equal(0, Watch.Run(config.Path, host));
+        Assert.Equal(1, started);   // one timer a sync
+        Assert.Equal(["exco: 2026-10-09.md new", "1 written, 0 adopted, 0 untracked, 0 unchanged (took 12.4 s, plus 35 h 31 min asleep)",
+            "alive (last sync took 12.4 s, plus 35 h 31 min asleep)"], log[1..]);
     }
 
     [Fact]

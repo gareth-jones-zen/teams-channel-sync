@@ -25,6 +25,12 @@ public sealed class WatchHost
     /// fake one on their clock).</summary>
     public Settling? Settling { get; init; }
 
+    /// <summary>Starts a sync's timer (2.7.5): what it returns gives the sync's time awake and asleep so far, for the
+    /// "took" in the summary and alive lines. Null is background-tools-lib's AwakeClock, which doesn't count sleep:
+    /// timed by the wall clock, a sync frozen by a weekend's sleep logged "alive (last sync took 127767.0 s)"
+    /// (6 Dec 2026). Tests give one on their own clock.</summary>
+    public Func<Func<(TimeSpan Awake, TimeSpan Asleep)>>? SyncTimer { get; init; }
+
     /// <summary>For tests: stop after this many ticks (null: never).</summary>
     public int? Ticks { get; init; }
 }
@@ -42,7 +48,8 @@ public sealed class WatchHost
 ///   file lock, a sign-in not ready) is retried in the loop, after 15 s then every 30 s, and logged as held rather
 ///   than notified; only a failure after the window is handled as below, with "(also failing since ...)" (2.6.0).
 /// - It logs `alive` once an hour, so a silent log means a stuck watcher, not a quiet channel; from 2.7.4 with how long
-///   the last sync took ("alive (last sync took 0.6 s)"), and a sync that wrote something says so on its summary line.</summary>
+///   the last sync took ("alive (last sync took 0.6 s)"), and a sync that wrote something says so on its summary line.
+///   That time is time awake, with ", plus 35 h 31 min asleep" after it when the machine slept during the sync (2.7.5).</summary>
 public static class Watch
 {
     public const int AlreadyRunning = 3;
@@ -75,7 +82,7 @@ public static class Watch
         var stamp = host.ModifiedTime(config.Path);
         double nextSync = 0, beat = host.Now();
         string? alerted = null, idle = null;
-        double? lastTook = null;   // seconds the last sync took, for the summary and alive lines
+        string? lastTook = null;   // how long the last sync took ("0.6 s", time awake), for the summary and alive lines
         IGraph? graph = null;
         Config? graphFor = null;
         for (var tick = 0; host.Ticks is not { } limit || tick < limit; tick++)
@@ -122,12 +129,14 @@ public static class Watch
                     // the run lock is taken inside, so it's free while it waits.
                     var current = config;
                     var client = graph!;
-                    var began = host.Now();
+                    using var awake = host.SyncTimer is null ? AwakeClock.StartNew() : null;
+                    var timer = host.SyncTimer?.Invoke() ?? (() => (awake!.Elapsed, awake.Asleep));
                     var report = Settle.Run(() => TeamsChannelSync.Run.Once(current, client, hook: true, log: log, runner: host.HookRunner, notify: host.Notify),
                         log, SettleFor(current));
-                    lastTook = host.Now() - began;
+                    var (syncAwake, syncAsleep) = timer();
+                    lastTook = Took(syncAwake.TotalSeconds) + AwakeClock.AsleepNote(syncAsleep);
                     if (report.Written.Count > 0 || report.Untracked.Count > 0)
-                        log($"{report.Summary()} (took {Took(lastTook.Value)})");
+                        log($"{report.Summary()} (took {lastTook})");
                     if (alerted is not null)
                         log("working again");
                     alerted = null;
@@ -135,7 +144,7 @@ public static class Watch
                 if (host.Now() - beat >= 3600)
                 {
                     beat = host.Now();
-                    log(lastTook is { } took ? $"alive (last sync took {Took(took)})" : "alive");
+                    log(lastTook is { } took ? $"alive (last sync took {took})" : "alive");
                 }
             }
             catch (SignInNeededException error)

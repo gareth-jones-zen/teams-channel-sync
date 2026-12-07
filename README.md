@@ -98,6 +98,17 @@ evening are filed by the time anyone looks.
   says it on its summary line (`1 written, 0 adopted, 0 untracked, 9 unchanged (took 0.8 s)`); a quiet sync still
   logs nothing. The watcher's Graph client logs to the same file (its retries and slow calls), where until 2.7.4
   they went to stderr, which a windowless watcher has nowhere to show.
+  **From 2.7.5 that time is the sync's time awake** (background-tools-lib's `AwakeClock`): timed by the wall clock, a
+  sync frozen by a weekend's sleep logged `alive (last sync took 127767.0 s)`. A sync the machine slept through now says
+  so after the time, `alive (last sync took 12.4 s, plus 35 h 31 min asleep)`; the number keeps its place, with no sleep
+  the lines are as before, and a line with "asleep" in it is approximate (up to 15 s of each sleep counts as awake).
+- **A 401 gets one fresh token and one more send (2.7.5, the library's).** A token is checked and then used, and a
+  process suspended between the two (a laptop asleep mid-sync) woke and sent one hours expired, which failed the sync
+  with Graph 401 "Invalid token lifetime". Now the Graph client drops the held token, asks for a new one silently and
+  sends the same request once more, logged as `Graph 401 (InvalidAuthenticationToken: Invalid token lifetime.): token
+  renewed, sending again`. Once per call; with no new token to be had, or a 401 again, the first 401 fails the sync as
+  before, and it never opens a browser. The client also refuses an address with a control character in it before
+  anything is sent.
 
 **`autostart on`** registers a Task Scheduler task, `teams-channel-sync watch`:
 - it runs as you, only while you're logged on, with no admin rights;
